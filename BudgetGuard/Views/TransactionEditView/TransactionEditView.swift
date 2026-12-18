@@ -14,6 +14,10 @@ import SwiftUI
      @State private var showValidationAlert = false
      @State private var showDeleteConfirmation = false
 
+     @State private var isSaving = false
+     @State private var errorMessage = ""
+     @State private var showsError = false
+
      init(_ transaction: Transaction?, direction: Direction) {
          self.direction = direction
          _viewModel = StateObject(wrappedValue: TransactionEditViewModel(transaction, direction: direction))
@@ -38,11 +42,11 @@ import SwiftUI
                      }
                      ToolbarItem(placement: .navigationBarTrailing) {
                          Button(action: {
-                             if viewModel.category == nil || viewModel.amount == nil {
+                             viewModel.updateBalance()
+                             if viewModel.category == nil || (viewModel.amount ?? 0) <= 0 {
                                  showValidationAlert = true
                              } else {
-                                 viewModel.saveTransaction()
-                                 dismiss()
+                                 perform { try await viewModel.saveTransaction() }
                              }
                          }) {
                              HStack {
@@ -58,15 +62,32 @@ import SwiftUI
          }
          .alert("Удалить запись?", isPresented: $showDeleteConfirmation) {
              Button("Удалить", role: .destructive) {
-                 viewModel.deleteTransaction()
-                 dismiss()
+                 perform { try await viewModel.deleteTransaction() }
              }
              Button("Отмена", role: .cancel) {}
          } message: {
              Text("Вы уверены, что хотите удалить этот \(direction == .income ? "доход" : "расход")?")
          }
+         .disabled(isSaving)
+         .interactiveDismissDisabled(isSaving)
+         .alert("Ошибка операции", isPresented: $showsError) {} message: { Text(errorMessage) }
          .task { await viewModel.loadData() }
      }
+     private func perform(_ action: @escaping @MainActor () async throws -> Void) {
+         guard !isSaving else { return }
+         isSaving = true
+         Task {
+             defer { isSaving = false }
+             do {
+                 try await action()
+                 dismiss()
+             } catch {
+                 errorMessage = error.localizedDescription
+                 showsError = true
+             }
+         }
+     }
+
      @ViewBuilder
      var editList: some View {
          List {

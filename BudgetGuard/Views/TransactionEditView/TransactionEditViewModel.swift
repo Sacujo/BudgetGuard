@@ -12,6 +12,7 @@ enum TransactionEditState {
     case adding
 }
 
+@MainActor
 final class TransactionEditViewModel: ObservableObject {
     
     let state: TransactionEditState
@@ -39,6 +40,10 @@ final class TransactionEditViewModel: ObservableObject {
         if let transaction {
             self.state = .editing
             self.transaction = transaction
+            amount = transaction.amount
+            amountString = transaction.amount.description
+            transactionDate = transaction.transactionDate
+            comment = transaction.comment ?? ""
         } else {
             self.state = .adding
         }
@@ -52,73 +57,30 @@ final class TransactionEditViewModel: ObservableObject {
         }
     }
     
-    func saveTransaction() {
-            guard
-                let category,
-                let amount,
-                let bankAccount
-            else {
-                return
-            }
-            switch state {
-            case .adding:
-                Task {
-                    do {
-                        try await transactionsService.createTransaction(
-                            Transaction(
-                                id: 1,
-                                account: bankAccount,
-                                category: category,
-                                amount: amount,
-                                transactionDate: transactionDate,
-                                comment: comment == "" ? nil : comment
-                            )
-                        )
-                        print("Операция создана")
-                    } catch {
-                        print("Ошибка создания операции: \(error.localizedDescription)")
-                    }
-                }
-            case .editing:
-                guard let transaction else {
-                    return
-                }
-                Task {
-                    do {
-                        let updated = Transaction(
-                            id: transaction.id,
-                            account: bankAccount,
-                            category: category,
-                            amount: amount,
-                            transactionDate: transactionDate,
-                            comment: comment == "" ? nil : comment,
-                        )
-                       try await transactionsService.updateTransaction(updated)
-                        print("Операция обновлена: \(updated)")
-                    } catch {
-                        print("Ошибка обновлении операции: \(error.localizedDescription)")
-                    }
-                }
-            }
+    func saveTransaction() async throws {
+        guard let category, let amount, amount > 0, let bankAccount else {
+            throw CocoaError(.validationMissingMandatoryProperty)
         }
-    
-    func deleteTransaction()  {
-        guard let transaction else { return }
-        Task {
-            do {
-                try await transactionsService.deleteTransaction(withId: transaction.id)
-            } catch {
-                print("Ошибка удаления операции: \(error.localizedDescription)")
-            }
+        let value = Transaction(id: transaction?.id ?? 0, account: bankAccount, category: category,
+                                amount: amount, transactionDate: transactionDate, comment: comment.isEmpty ? nil : comment)
+        if state == .adding {
+            try await transactionsService.createTransaction(value)
+        } else {
+            try await transactionsService.updateTransaction(value)
         }
     }
-    
+
+    func deleteTransaction() async throws {
+        guard let transaction else { return }
+        try await transactionsService.deleteTransaction(withId: transaction.id)
+    }
+
     func updateBalance() {
             let normalized = amountString
                 .components(separatedBy: .whitespacesAndNewlines).joined()
                 .replacingOccurrences(of: ",", with: ".")
             if let value = Decimal(string: normalized) {
-                amountString = value.formatted()
+                amountString = value.description
                 amount = value
             } else {
                 amountString = ""

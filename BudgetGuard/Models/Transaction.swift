@@ -6,7 +6,7 @@
 //
 import Foundation
 
-struct Transaction: Identifiable, Hashable {
+struct Transaction: Identifiable, Hashable, Codable {
     let id: Int
     let account: BankAccount
     let category: Category

@@ -42,7 +42,7 @@ final class BankAccountViewModel: ObservableObject {
                 id: account.id,
                 name: account.name,
                 balance: newBalance,
-                currency: Currency(rawValue: selectedCurrency)!, // Поправить
+                currency: Currency(rawValue: selectedCurrency) ?? account.currency,
             )
             
             do {
@@ -62,6 +62,7 @@ final class BankAccountViewModel: ObservableObject {
     } else {
         isEditing.toggle()
             if let account = account {
+                selectedCurrency = account.currency.rawValue
                 balanceInput = "\(account.balance)"
             }
         }
@@ -74,7 +75,7 @@ final class BankAccountViewModel: ObservableObject {
         let endDate = calendar.startOfDay(for: Date())
         guard let startDate = calendar.date(byAdding: .day, value: -29, to: endDate) else { return }
         do {
-            let transactions = try await TransactionsService().fetchTransactions(accountId: account.id, from: startDate, to: endDate)
+            let transactions = try await TransactionsService().fetchTransactions(accountId: account.id, from: startDate, to: Date())
             // Группируем транзакции по дню
             var dailyChanges: [Date: Decimal] = [:]
             for tx in transactions {
@@ -85,14 +86,15 @@ final class BankAccountViewModel: ObservableObject {
             }
             // Считаем баланс на каждый день, начиная с 0 на первую дату
             var history: [(date: Date, balance: Decimal)] = []
-            var currentBalance: Decimal = 0
+            var currentBalance = account.balance - dailyChanges.values.reduce(0, +)
             for offset in 0...29 {
                 let day = calendar.date(byAdding: .day, value: -29 + offset, to: endDate)!
                 // Сначала добавляем баланс на начало дня
-                history.append((date: day, balance: currentBalance))
+
                 // Затем прибавляем изменения за этот день
                 let change = dailyChanges[day] ?? 0
                 currentBalance += change
+                history.append((date: day, balance: currentBalance))
             }
             self.balanceHistory = history
         } catch {

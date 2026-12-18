@@ -37,9 +37,10 @@ public final class NetworkClient {
 
     static let shared = NetworkClient()
     
-    private let baseURL = "https://shmr-finance.ru/api/v1"
-    private let TOKEN = "dKrAP3HkxdxX2S6YGyoXScfX"
-    
+    private let baseURL = ProcessInfo.processInfo.environment["BUDGETGUARD_API_URL"]
+    private let token = ProcessInfo.processInfo.environment["BUDGETGUARD_API_TOKEN"]
+    var usesLocalStore: Bool { baseURL == nil }
+
     private let session: URLSession = .shared
     private let jsonDecoder: JSONDecoder
     private let jsonEncoder: JSONEncoder
@@ -90,20 +91,14 @@ public final class NetworkClient {
         responseType: Response.Type = Response.self
     ) async throws -> Response {
 
-        #if DEBUG
-        if let body {
-            let data = try JSONEncoder().encode(body)
-            print(" POST /transactions\n",
-                  String(data: data, encoding: .utf8) ?? "")
-        }
-        #endif
-
         let url = try makeURL(for: endpoint)
         var request = URLRequest(url: url)
         request.httpMethod = endpoint.method.rawValue
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(TOKEN)", forHTTPHeaderField: "Authorization")
+        if let token {
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        }
         
         if let body {
             do {
@@ -143,15 +138,12 @@ public final class NetworkClient {
         }
 
         do {
-            if let raw = String(data: data, encoding: .utf8) {
-                print("\(http.statusCode) \(endpoint.path)\n\(raw)")
-            }
             return try await decode(Response.self, from: data)
         } catch { throw NetworkError.decoding(error) }
     }
 
     private func makeURL(for endpoint: APIEndpoint) throws -> URL {
-        guard let baseUrl = URL(string: baseURL) else {
+        guard let baseURL, let baseUrl = URL(string: baseURL), baseUrl.scheme == "https", baseUrl.host != nil else {
             throw URLError(.badURL)
         }
         var comp = URLComponents(

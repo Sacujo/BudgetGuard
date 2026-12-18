@@ -1,60 +1,72 @@
-//
-//  TransactionsFileCache.swift
-//  BudgetGuard
-//
-//  Created by Igor Guryan on 13.06.2025.
-//
-
 import Foundation
 
-final class TransactionsFileCache {
-    private var transactions: [Transaction] = []
-    
-    //MARK: - Add Transaction
-    
-    func add(_ transaction: Transaction) {
-        transactions.append(transaction)
+actor LocalBudget {
+    static let shared = LocalBudget()
+
+    struct Snapshot: Codable {
+        var account = BankAccount(id: 1, name: "Основной счёт", balance: 0, currency: .rub)
+        var transactions: [Transaction] = []
     }
-    
-    //MARK: - Remove Transaction
-    
-    func remove(by id: Int) {
-        transactions.removeAll { $0.id == id }
+
+    private func fileURL() throws -> URL {
+        try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                    appropriateFor: nil, create: true).appendingPathComponent("budget.json")
     }
-    
-    //MARK: - Save Transactions to file
-    
-    func save(to fileName: String) throws {
-        let jsonArray = transactions.map{ $0.jsonObject }
-        let data = try JSONSerialization.data(withJSONObject: jsonArray, options: [.prettyPrinted])
-        let url = try fileUrl(for: fileName)
-        try data.write(to: url)
-    }
-    
-    func open(from fileName: String) throws {
-        let url = try fileUrl(for: fileName)
-        let data = try Data(contentsOf: url)
-        let json = try JSONSerialization.jsonObject(with: data, options: [])
-        guard let jsonArray = json as? [Any] else {
-            print("File is corrupted")
-            return
+
+    func read() throws -> Snapshot {
+        do {
+            return try JSONDecoder().decode(Snapshot.self, from: Data(contentsOf: fileURL()))
+        } catch CocoaError.fileReadNoSuchFile {
+            return Snapshot()
         }
-        var loadedTransactions: [Transaction] = []
-        for jsonObject in jsonArray {
-            if let transaction = Transaction.parse(jsonObject: jsonObject) {
-                if !loadedTransactions.contains(where: { $0.id == transaction.id }) {
-                    loadedTransactions.append(transaction)
-                }
-            }
+    }
+
+    private func write(_ snapshot: Snapshot) throws {
+        try JSONEncoder().encode(snapshot).write(to: fileURL(), options: .atomic)
+    }
+
+    func update(_ account: BankAccount) throws {
+        var snapshot = try read()
+        snapshot.account = account
+        try write(snapshot)
+    }
+
+    func save(_ transaction: Transaction, creating: Bool) throws {
+        var snapshot = try read()
+        let id: Int
+        if creating {
+            id = (snapshot.transactions.map(\.id).max() ?? 0) + 1
+        } else {
+            id = transaction.id
+            try remove(id, from: &snapshot)
         }
-        transactions = loadedTransactions
+        snapshot.transactions.append(Transaction(id: id, account: snapshot.account, category: transaction.category,
+                                                 amount: transaction.amount, transactionDate: transaction.transactionDate,
+                                                 comment: transaction.comment))
+        adjust(&snapshot, by: signedAmount(transaction))
+        try write(snapshot)
     }
-    
-    //MARK: - Method for fileurl
-    func fileUrl(for fileName: String) throws -> URL {
-        return try FileManager.default.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true).appendingPathComponent("\(fileName).json")
+
+    func delete(_ id: Int) throws {
+        var snapshot = try read()
+        try remove(id, from: &snapshot)
+        try write(snapshot)
     }
-    
+
+    private func remove(_ id: Int, from snapshot: inout Snapshot) throws {
+        guard let index = snapshot.transactions.firstIndex(where: { $0.id == id }) else {
+            throw TransactionsService.TransactionError.transactionNotFound
+        }
+        let removed = snapshot.transactions.remove(at: index)
+        adjust(&snapshot, by: -signedAmount(removed))
+    }
+
+    private func signedAmount(_ transaction: Transaction) -> Decimal {
+        transaction.category.isIncome ? transaction.amount : -transaction.amount
+    }
+
+    private func adjust(_ snapshot: inout Snapshot, by delta: Decimal) {
+        let account = snapshot.account
+        snapshot.account = BankAccount(id: account.id, name: account.name, balance: account.balance + delta, currency: account.currency)
+    }
 }
-
-

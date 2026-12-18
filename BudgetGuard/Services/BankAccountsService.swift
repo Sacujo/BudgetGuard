@@ -14,7 +14,7 @@ final class BankAccountsService {
     
     //MARK: - Fetch First Account
     func fetchPrimaryAccount() async throws -> BankAccount {
-        // Имитация сетевой задержки
+        if client.usesLocalStore { return try await LocalBudget.shared.read().account }
         let response: [BankAccountDTO] = try await client.request(.accounts)
         let accounts = response.map{$0.toDomain()}
         guard let firstAccount = accounts.first else {
@@ -25,16 +25,7 @@ final class BankAccountsService {
     
     //MARK: - Update Account
     func updateAccount(_ account: BankAccount) async throws {
-        do {
-            try await sendUpdateFor(account)
-        } catch {
-            throw error
-        }
-   
-    }
-    
-    
-    func sendUpdateFor(_ account: BankAccount) async throws {
+        if client.usesLocalStore { return try await LocalBudget.shared.update(account) }
         let body = UpdateAccountRequest(from: account)
         _ = try await client.request(.updateAccount(id: account.id), body: body, responseType: EmptyBody.self)
     }
